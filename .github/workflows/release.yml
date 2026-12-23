@@ -31,6 +31,10 @@ jobs:
       - name: Build & verify macOS arm64 binary
         run: |
           mkdir -p bin
+          export CLUSTER_HOME="$PWD/_cluster"
+          export CLUSTER_STD="$PWD/_cluster/std"
+          export CLUSTER_COMPILER="$PWD/_cluster/bin/cl2"
+          export PATH="$PWD/_cluster/bin:$PATH"
           ./_cluster/bin/cl build src/main.cl -o bin/cluster-crypt-macos-arm64 --llvm -O2 --static-rt
           chmod +x bin/cluster-crypt-macos-arm64
           codesign -s - bin/cluster-crypt-macos-arm64 || true
