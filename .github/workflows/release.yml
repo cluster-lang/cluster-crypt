@@ -85,9 +85,22 @@ jobs:
         shell: bash
         run: |
           mkdir -p bin
-          export CLUSTER_HOME="$PWD/_cluster"
-          export CLUSTER_STD="$PWD/_cluster/std"
-          export CLUSTER_COMPILER="$PWD/_cluster/bin/cl2.exe"
+          WIN_PWD="$(pwd -W)"
+          CLANG_WIN=""
+          for c in "C:/Program Files/LLVM/bin/clang.exe" "C:/msys64/ucrt64/bin/clang.exe" "C:/msys64/mingw64/bin/clang.exe"; do
+            if [ -f "$c" ]; then
+              CLANG_WIN="$c"
+              break
+            fi
+          done
+          if [ -z "$CLANG_WIN" ] && command -v clang >/dev/null 2>&1; then
+            CLANG_WIN="$(cygpath -m "$(command -v clang)")"
+          fi
+          echo "Using CLANG_WIN=$CLANG_WIN"
+          export CLUSTER_HOME="$WIN_PWD/_cluster"
+          export CLUSTER_STD="$WIN_PWD/_cluster/std"
+          export CLUSTER_COMPILER="$WIN_PWD/_cluster/bin/cl2.exe"
+          export CLUSTER_CLANG="$CLANG_WIN"
           export PATH="$PWD/_cluster/bin:$PATH"
           ./_cluster/bin/cl.exe build src/main.cl -o bin/cluster-crypt.exe --llvm -O2 --static-rt
           ./bin/cluster-crypt.exe --version
