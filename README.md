@@ -8,10 +8,10 @@ A fast, zero-dependency pure-Cluster cryptography CLI for hashing, authenticated
 
 ## Features
 - **Hashing & Checksums (`hash`, `check`):** `SHA-256`, `SHA3-256`, `BLAKE3`, `SHA-1` with `-r/--recursive` directory hashing, `--json` output, and `sha256sum`-compatible `check`.
-- **Authenticated Encryption (`encrypt`, `decrypt`):** `ChaCha20-Poly1305` (default) and `AES-128-GCM` with fail-closed `/dev/urandom` salt + nonce, `10,000`-round SHA-256 + HKDF-SHA256 KDF (`--rounds N`), `#CLUSTER_CRYPT v2` format (backward-compatible with `v1`), and `--pass-file` / `CLUSTER_CRYPT_PASS` secret input.
-- **Asymmetric Public-Key Encryption (`x25519-keygen`, `seal`, `open`):** Ephemeral X25519 key agreement + `ChaCha20-Poly1305` authenticated file sealing (`#CLUSTER_CRYPT_PK v1`), with `0600` private key permissions.
-- **HMAC & Digital Signatures (`hmac`, `keygen`, `sign`, `verify`):** `HMAC-SHA256` and `Ed25519` keypair generation (`0600` `.key`), file signing, and signature verification.
-- **Encoding, Random & UUID (`encode`, `decode`, `rand`, `uuid`):** `Hex` and `Base64` codecs, `/dev/urandom` token generation, and RFC 4122 UUID v4 generation.
+- **Authenticated Streaming Encryption (`encrypt`, `decrypt`):** `ChaCha20-Poly1305` (default) and `AES-128-GCM` with fail-closed `/dev/urandom` salt + nonce, **RFC 7914 `scrypt` (`N=16384, r=8, p=1`)** memory-hard KDF, **64 KiB chunked `CLCRYPT3` streaming** (`stdin`/`stdout` `-` and multi-GB files), backward-compatible `v1`/`v2` decryption, explicit key zeroization, `--pass-file` / `CLUSTER_CRYPT_PASS`, and hidden `termios` TTY password prompts.
+- **Asymmetric Public-Key Encryption (`x25519-keygen`, `seal`, `open`):** Ephemeral X25519 key agreement + `ChaCha20-Poly1305` authenticated file sealing (`#CLUSTER_CRYPT_PK v1`), with `0600` private key permissions and optional `--encrypt-key` passphrase protection (`#CLUSTER_CRYPT_KEY v1`).
+- **HMAC & Digital Signatures (`hmac`, `keygen`, `sign`, `verify`):** `HMAC-SHA256` and `Ed25519` keypair generation (`0600` `.key`, optional `--encrypt-key`), file signing, and signature verification.
+- **Encoding, Random, UUID & Self-Test (`encode`, `decode`, `rand`, `uuid`, `self-test`):** `Hex` and `Base64` codecs, `/dev/urandom` token generation, RFC 4122 UUID v4, and built-in RFC/NIST Known-Answer Test vector verification (`self-test`).
 
 ---
 

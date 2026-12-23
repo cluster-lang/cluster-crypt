@@ -6,24 +6,25 @@ import std.crypto
 import src.crypt_util
 
 fn print_usage():
-    put "cluster-crypt 1.1.0 - Zero-Dependency Pure-Cluster Cryptography CLI"
+    put "cluster-crypt 1.2.0 - Zero-Dependency Pure-Cluster Cryptography CLI"
     put ""
     put "USAGE:"
     put "  cluster-crypt hash <file|dir...> [-r] [--algo sha256|sha3|blake3|sha1] [--json]"
     put "  cluster-crypt check <checksums_file> [--algo sha256|sha3|blake3]"
-    put "  cluster-crypt encrypt <in> -o <out.ccrypt> [-p <pass> | --pass-file <f>] [--cipher chacha20|aes] [--rounds N]"
-    put "  cluster-crypt decrypt <in.ccrypt> -o <out> [-p <pass> | --pass-file <f>]"
-    put "  cluster-crypt x25519-keygen -o <prefix>       (writes <prefix>.xkey [0600] & <prefix>.xpub)"
+    put "  cluster-crypt encrypt <in|-> -o <out|-> [-p <pass> | --pass-file <f>] [--cipher chacha20|aes] [--kdf scrypt|sha256] [--format v3|v2] [--rounds N]"
+    put "  cluster-crypt decrypt <in|-> -o <out|-> [-p <pass> | --pass-file <f>]"
+    put "  cluster-crypt x25519-keygen -o <prefix> [--encrypt-key] [-p <pass>]"
     put "  cluster-crypt seal <file> -k <recip.xpub> -o <file.xenc>  (asymmetric X25519+ChaCha20-Poly1305)"
-    put "  cluster-crypt open <file.xenc> -k <priv.xkey> -o <out>"
+    put "  cluster-crypt open <file.xenc> -k <priv.xkey> -o <out> [-p <pass>]"
     put "  cluster-crypt hmac <file> [-p <secret> | --pass-file <f>]"
-    put "  cluster-crypt keygen -o <key_prefix>          (writes <prefix>.key [0600] & <prefix>.pub)"
-    put "  cluster-crypt sign <file> -k <prefix.key> -o <file.sig>"
+    put "  cluster-crypt keygen -o <key_prefix> [--encrypt-key] [-p <pass>]"
+    put "  cluster-crypt sign <file> -k <prefix.key> -o <file.sig> [-p <pass>]"
     put "  cluster-crypt verify <file> <file.sig> -k <prefix.pub>"
     put "  cluster-crypt encode <text> [--hex|--b64]"
     put "  cluster-crypt decode <text> [--hex|--b64]"
     put "  cluster-crypt rand [--bytes N] [--hex|--b64]"
     put "  cluster-crypt uuid                            (generate cryptographic UUID v4)"
+    put "  cluster-crypt self-test                       (verify RFC/NIST crypto test vectors)"
 
 fn cc_hash_path(p: string, algo: string, json_out: int, recursive: int) -> int:
     if recursive == 1 and fs_is_dir(p) == 1:
@@ -57,12 +58,15 @@ fn main() -> int:
         print_usage()
         return 0
     if sys_arg_has("-V") == 1 or sys_arg_has("--version") == 1:
-        put "cluster-crypt 1.0.0 (pure Cluster)"
+        put "cluster-crypt 1.2.0 (pure Cluster)"
         return 0
 
     cmd := sys_arg(0)
     mut algo := "sha256"
     mut cipher := "chacha20"
+    mut kdf := "scrypt"
+    mut enc_fmt := "v3"
+    mut encrypt_key := 0
     mut pass := ""
     mut pass_file := ""
     mut rounds := 10000
@@ -103,6 +107,18 @@ fn main() -> int:
                 put "Error: missing value for --rounds"
                 return 2
             i = i + 1; rounds = int(sys_arg(i))
+        elif a == "--kdf":
+            if i + 1 >= argc:
+                put "Error: missing value for --kdf"
+                return 2
+            i = i + 1; kdf = sys_arg(i)
+        elif a == "--format":
+            if i + 1 >= argc:
+                put "Error: missing value for --format"
+                return 2
+            i = i + 1; enc_fmt = sys_arg(i)
+        elif a == "--encrypt-key":
+            encrypt_key = 1
         elif a == "-o" or a == "--output":
             if i + 1 >= argc:
                 put "Error: missing value for " + a
@@ -191,33 +207,73 @@ fn main() -> int:
             li = li + 1
         return if fails > 0: 1 else: 0
 
+    if cmd == "self-test":
+        fails := cc_run_self_test()
+        if fails > 0:
+            put "SELF-TEST FAILED (" + str(fails) + " failure(s))"
+            return 1
+        put "ALL RFC/NIST SELF-TESTS PASSED!"
+        return 0
+
     if cmd == "encrypt":
-        if list_size(pos_args) == 0 or pass == "":
-            put "Error: encrypt requires <file> and password (-p, --pass-file, or CLUSTER_CRYPT_PASS)"
+        if list_size(pos_args) == 0:
+            put "Error: encrypt requires <file|->"
+            return 2
+        if pass == "":
+            pass = cc_prompt_pass("Enter encryption password: ")
+        if pass == "":
+            put "Error: encrypt requires password (-p, --pass-file, CLUSTER_CRYPT_PASS, or TTY)"
             return 2
         in_p := pos_args[(0)]
-        dst := if out_path != "": out_path else: in_p + ".ccrypt"
-        mut ok := 0
-        pt := cc_read_bytes(in_p, ok)
+        dst := if out_path != "": out_path else: (if in_p == "-": "-" else: in_p + ".ccrypt")
+        if enc_fmt == "v2":
+            mut ok := 0
+            pt := cc_read_bytes(in_p, ok)
+            if ok == 0:
+                put "Error: cannot read " + in_p
+                return 1
+            enc := cc_encrypt_bytes_rounds(pt, pass, cipher, rounds)
+            cc_wipe_bytes(pt)
+            if enc == "":
+                put "Error: OS CSPRNG unavailable"
+                return 1
+            file_write(dst, enc)
+            put "[OK] Encrypted " + in_p + " -> " + dst
+            return 0
+        use_scrypt := if kdf == "sha256": 0 else: 1
+        kdf_param := if use_scrypt == 1: 16384 else: rounds
+        mut err := ""
+        ok := cc_stream_encrypt(in_p, dst, pass, cipher, use_scrypt, kdf_param, err)
         if ok == 0:
-            put "Error: cannot read " + in_p
+            put "Error: " + err
             return 1
-        enc := cc_encrypt_bytes_rounds(pt, pass, cipher, rounds)
-        if enc == "":
-            put "Error: OS CSPRNG unavailable"
-            return 1
-        file_write(dst, enc)
-        put "[OK] Encrypted " + in_p + " -> " + dst
+        if dst != "-":
+            put "[OK] Encrypted " + in_p + " -> " + dst
         return 0
 
     if cmd == "decrypt":
-        if list_size(pos_args) == 0 or pass == "":
-            put "Error: decrypt requires <file.ccrypt> and -p <password>"
+        if list_size(pos_args) == 0:
+            put "Error: decrypt requires <file.ccrypt|->"
+            return 2
+        if pass == "":
+            pass = cc_prompt_pass("Enter decryption password: ")
+        if pass == "":
+            put "Error: decrypt requires password (-p, --pass-file, CLUSTER_CRYPT_PASS, or TTY)"
             return 2
         in_p := pos_args[(0)]
-        if file_exists(in_p) == 0:
+        if in_p != "-" and file_exists(in_p) == 0:
             put "Error: file not found: " + in_p
             return 1
+        if in_p == "-" or cc_is_clcrypt3(in_p) == 1:
+            dst := if out_path != "": out_path else: "-"
+            mut err := ""
+            ok := cc_stream_decrypt(in_p, dst, pass, err)
+            if ok == 0:
+                put "Error: " + err
+                return 1
+            if dst != "-":
+                put "[OK] Decrypted " + in_p + " -> " + dst
+            return 0
         enc_txt := file_read(in_p)
         mut ok := 0
         mut err := ""
@@ -227,9 +283,11 @@ fn main() -> int:
             return 1
         if out_path != "":
             cc_write_bytes(out_path, pt)
+            cc_wipe_bytes(pt)
             put "[OK] Decrypted " + in_p + " -> " + out_path
         else:
             put bytes_to_str(pt)
+            cc_wipe_bytes(pt)
         return 0
 
     if cmd == "hmac":
@@ -252,7 +310,20 @@ fn main() -> int:
             put "Error: OS CSPRNG unavailable"
             return 1
         pk := ed25519_pk_from_seed(seed)
-        file_write(pref + ".key", bytes_to_hex(seed) + "\n")
+        mut key_out := bytes_to_hex(seed) + "\n"
+        cc_wipe_bytes(seed)
+        if encrypt_key == 1 and pass == "":
+            pass = cc_prompt_pass("Enter key passphrase: ")
+        if encrypt_key == 1 or pass != "":
+            if pass == "":
+                put "Error: --encrypt-key requires a passphrase"
+                return 1
+            mut k_ok := 0
+            key_out = cc_seal_privkey_hex(key_out, pass, k_ok)
+            if k_ok == 0:
+                put "Error: OS CSPRNG unavailable"
+                return 1
+        file_write(pref + ".key", key_out)
         chmod(str_cstr(pref + ".key"), 384) // 0600
         file_write(pref + ".pub", bytes_to_hex(pk) + "\n")
         put "[OK] Generated Ed25519 keypair: " + pref + ".key (0600) & " + pref + ".pub"
@@ -265,7 +336,20 @@ fn main() -> int:
             put "Error: OS CSPRNG unavailable"
             return 1
         pub := x25519_base(priv)
-        file_write(pref + ".xkey", bytes_to_hex(priv) + "\n")
+        mut key_out := bytes_to_hex(priv) + "\n"
+        cc_wipe_bytes(priv)
+        if encrypt_key == 1 and pass == "":
+            pass = cc_prompt_pass("Enter key passphrase: ")
+        if encrypt_key == 1 or pass != "":
+            if pass == "":
+                put "Error: --encrypt-key requires a passphrase"
+                return 1
+            mut k_ok := 0
+            key_out = cc_seal_privkey_hex(key_out, pass, k_ok)
+            if k_ok == 0:
+                put "Error: OS CSPRNG unavailable"
+                return 1
+        file_write(pref + ".xkey", key_out)
         chmod(str_cstr(pref + ".xkey"), 384) // 0600
         file_write(pref + ".xpub", bytes_to_hex(pub) + "\n")
         put "[OK] Generated X25519 keypair: " + pref + ".xkey (0600) & " + pref + ".xpub"
@@ -300,17 +384,28 @@ fn main() -> int:
         if file_exists(in_p) == 0 or file_exists(key_path) == 0:
             put "Error: input or key file not found"
             return 1
+        raw_key := file_read(key_path)
+        if str_starts_with(str_trim(raw_key), "#CLUSTER_CRYPT_KEY v1 ") == 1 and pass == "":
+            pass = cc_prompt_pass("Enter private key passphrase: ")
+        mut k_ok := 0
+        mut k_err := ""
+        priv_hex := cc_open_privkey_hex(raw_key, pass, k_ok, k_err)
+        if k_ok == 0:
+            put "Error: " + k_err
+            return 1
         mut ok := 0
         mut err := ""
-        pt := cc_x25519_open_text(file_read(in_p), file_read(key_path), ok, err)
+        pt := cc_x25519_open_text(file_read(in_p), priv_hex, ok, err)
         if ok == 0:
             put "Error: " + err
             return 1
         if out_path != "":
             cc_write_bytes(out_path, pt)
+            cc_wipe_bytes(pt)
             put "[OK] Opened " + in_p + " -> " + out_path
         else:
             put bytes_to_str(pt)
+            cc_wipe_bytes(pt)
         return 0
 
     if cmd == "uuid":
@@ -328,16 +423,27 @@ fn main() -> int:
         if file_exists(key_path) == 0:
             put "Error: key file not found: " + key_path
             return 1
-        seed := hex_to_bytes(str_trim(file_read(key_path)))
+        raw_key := file_read(key_path)
+        if str_starts_with(str_trim(raw_key), "#CLUSTER_CRYPT_KEY v1 ") == 1 and pass == "":
+            pass = cc_prompt_pass("Enter private key passphrase: ")
+        mut k_ok := 0
+        mut k_err := ""
+        seed_hex := cc_open_privkey_hex(raw_key, pass, k_ok, k_err)
+        if k_ok == 0:
+            put "Error: " + k_err
+            return 1
+        seed := hex_to_bytes(str_trim(seed_hex))
         if list_size(seed) != 32:
             put "Error: invalid 32-byte Ed25519 seed"
             return 1
         mut ok := 0
         msg := cc_read_bytes(pos_args[(0)], ok)
         if ok == 0:
+            cc_wipe_bytes(seed)
             put "Error: cannot read " + pos_args[(0)]
             return 1
         sig := ed25519_sign(seed, msg)
+        cc_wipe_bytes(seed)
         sig_hex := bytes_to_hex(sig)
         if out_path != "":
             file_write(out_path, sig_hex + "\n")

@@ -62,7 +62,7 @@ if "$BIN" open "$TMP/msg.sealed" -k "$TMP/bob.xkey" -o "$TMP/msg.bad" >/dev/null
 fi
 
 printf "SecretFromFile99\n" > "$TMP/pass.txt"
-"$BIN" encrypt "$TMP/msg.txt" --pass-file "$TMP/pass.txt" --rounds 10000 -o "$TMP/msg.v2.ccrypt" >/dev/null
+"$BIN" encrypt "$TMP/msg.txt" --pass-file "$TMP/pass.txt" --format v2 --rounds 10000 -o "$TMP/msg.v2.ccrypt" >/dev/null
 head -n 1 "$TMP/msg.v2.ccrypt" | grep -q '^#CLUSTER_CRYPT v2 chacha20-poly1305 10000 '
 "$BIN" decrypt "$TMP/msg.v2.ccrypt" --pass-file "$TMP/pass.txt" -o "$TMP/msg.v2.dec" >/dev/null
 cmp -s "$TMP/msg.txt" "$TMP/msg.v2.dec"
@@ -82,5 +82,36 @@ mkdir -p "$TMP/dir/sub"
 printf "a" > "$TMP/dir/a.txt"
 printf "b" > "$TMP/dir/sub/b.txt"
 "$BIN" hash -r "$TMP/dir" --algo sha256 | grep -q "sub/b.txt"
+
+echo "7) Test RFC/NIST self-test, CLCRYPT3 multi-chunk streaming, stdin/stdout pipes, encrypted keys"
+"$BIN" self-test | grep -q "ALL RFC/NIST SELF-TESTS PASSED!"
+
+dd if=/dev/urandom of="$TMP/big.bin" bs=1024 count=140 2>/dev/null
+"$BIN" encrypt "$TMP/big.bin" -p "StreamPass2026" -o "$TMP/big.ccrypt" >/dev/null
+head -c 8 "$TMP/big.ccrypt" | grep -q '^CLCRYPT3$'
+"$BIN" decrypt "$TMP/big.ccrypt" -p "StreamPass2026" -o "$TMP/big.dec" >/dev/null
+cmp -s "$TMP/big.bin" "$TMP/big.dec"
+if "$BIN" decrypt "$TMP/big.ccrypt" -p "WrongStreamPass" -o "$TMP/big.bad" >/dev/null 2>&1; then
+  echo "FAIL: wrong CLCRYPT3 password should fail"
+  exit 1
+fi
+
+PIPE_OUT=$(printf "pipe-secret-data" | "$BIN" encrypt - -p "PipePass" | "$BIN" decrypt - -p "PipePass")
+test "$PIPE_OUT" = "pipe-secret-data"
+
+"$BIN" keygen -o "$TMP/enc_id" --encrypt-key -p "KeyPass!" >/dev/null
+grep -q '^#CLUSTER_CRYPT_KEY v1 scrypt ' "$TMP/enc_id.key"
+"$BIN" sign "$TMP/msg.txt" -k "$TMP/enc_id.key" -p "KeyPass!" -o "$TMP/enc.sig" >/dev/null
+"$BIN" verify "$TMP/msg.txt" "$TMP/enc.sig" -k "$TMP/enc_id.pub" | grep -q "VALID"
+if "$BIN" sign "$TMP/msg.txt" -k "$TMP/enc_id.key" -p "BadKeyPass" -o "$TMP/enc_bad.sig" >/dev/null 2>&1; then
+  echo "FAIL: wrong encrypted key password should fail"
+  exit 1
+fi
+
+"$BIN" x25519-keygen -o "$TMP/enc_x" --encrypt-key -p "XPass!" >/dev/null
+grep -q '^#CLUSTER_CRYPT_KEY v1 scrypt ' "$TMP/enc_x.xkey"
+"$BIN" seal "$TMP/msg.txt" -k "$TMP/enc_x.xpub" -o "$TMP/enc_x.sealed" >/dev/null
+"$BIN" open "$TMP/enc_x.sealed" -k "$TMP/enc_x.xkey" -p "XPass!" -o "$TMP/enc_x.out" >/dev/null
+cmp -s "$TMP/msg.txt" "$TMP/enc_x.out"
 
 echo "ALL CLUSTER-CRYPT TESTS PASSED!"
