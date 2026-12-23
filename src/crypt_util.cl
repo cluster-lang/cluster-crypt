@@ -13,8 +13,7 @@ extern fn fclose(fp: ptr) -> int
 extern fn chmod(path: ptr, mode: i32) -> i32
 extern fn getenv(name: ptr) -> ptr
 extern fn isatty(fd: i32) -> i32
-extern fn tcgetattr(fd: i32, termios_p: ptr) -> i32
-extern fn tcsetattr(fd: i32, optional_actions: i32, termios_p: ptr) -> i32
+extern fn system(cmd: ptr) -> i32
 extern fn read(fd: i32, buf: ptr, count: int) -> int
 extern fn write(fd: i32, buf: ptr, count: int) -> int
 extern fn close(fd: i32) -> i32
@@ -818,7 +817,7 @@ fn cc_stream_decrypt(in_path: string, out_path: string, pass: string, &err: stri
         return 0
     return 1
 
-// --- Hidden TTY Password Prompt (termios) ---
+// --- Hidden TTY Password Prompt (portable POSIX stty / ANSI C) ---
 fn cc_prompt_pass(prompt: string) -> string:
     mut tty_fd := open(str_cstr("/dev/tty"), 0, 0)
     mut opened_tty := 1
@@ -827,18 +826,8 @@ fn cc_prompt_pass(prompt: string) -> string:
             return ""
         tty_fd = 0
         opened_tty = 0
-    old_t := mem_alloc(128)
-    new_t := mem_alloc(128)
-    mem_set(old_t, 0, 128)
-    mem_set(new_t, 0, 128)
-    mut term_ok := 0
-    if tcgetattr(tty_fd, old_t) == 0:
-        mem_copy(new_t, old_t, 128)
-        // Linux x86_64 glibc termios.c_lflag at offset 12, ECHO = 8
-        lflag := _sc_le32_p(new_t, 12)
-        _sc_st_le32_p(new_t, 12, lflag & (4294967295 ^ 8))
-        tcsetattr(tty_fd, 0, new_t)
-        term_ok = 1
+    if opened_tty == 1:
+        system(str_cstr("stty -echo </dev/tty 2>/dev/null"))
     write(2, str_cstr(prompt), len(prompt))
     ch := mem_alloc(4)
     pw := vector[int]()
@@ -850,18 +839,14 @@ fn cc_prompt_pass(prompt: string) -> string:
         if b == 10 or b == 13:
             break
         list_push(pw, b)
-    if term_ok == 1:
-        tcsetattr(tty_fd, 0, old_t)
+    if opened_tty == 1:
+        system(str_cstr("stty echo </dev/tty 2>/dev/null"))
     write(2, str_cstr("\n"), 1)
     if opened_tty == 1:
         close(tty_fd)
     res := bytes_to_str(pw)
     cc_wipe_bytes(pw)
-    cc_wipe_ptr(old_t, 128)
-    cc_wipe_ptr(new_t, 128)
     cc_wipe_ptr(ch, 4)
-    mem_free(old_t)
-    mem_free(new_t)
     mem_free(ch)
     return res
 
