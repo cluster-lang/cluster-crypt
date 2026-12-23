@@ -21,11 +21,12 @@ jobs:
       - name: Fetch Cluster macOS binaries (binary-only public repo)
         run: |
           git clone --depth 1 https://github.com/cluster-lang/cluster.git _cluster
-          mkdir -p _cluster/bin
+          mkdir -p _cluster/bin lib/runtime
           cp _cluster/dist/macos-arm64/cl _cluster/bin/cl
           cp _cluster/dist/macos-arm64/cl2 _cluster/bin/cl2
-          cp _cluster/dist/macos-arm64/libcluster_rt.a _cluster/bin/libcluster_rt.a
-          cp _cluster/dist/macos-arm64/libcluster_rt.dylib _cluster/bin/libcluster_rt.dylib
+          cp _cluster/dist/macos-arm64/libcluster_rt.a lib/runtime/libcluster_rt.a
+          cp _cluster/dist/macos-arm64/libcluster_rt.dylib lib/runtime/libcluster_rt.dylib
+          cp _cluster/dist/macos-arm64/libcluster_rt.dylib lib/runtime/libcluster_rt.so
           chmod +x _cluster/bin/cl _cluster/bin/cl2
 
       - name: Build & verify macOS arm64 binary
