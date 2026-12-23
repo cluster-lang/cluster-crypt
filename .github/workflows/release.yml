@@ -84,26 +84,50 @@ jobs:
       - name: Build & verify Windows x86_64 binary
         shell: bash
         run: |
-          mkdir -p bin /c/tmp /d/tmp
-          WIN_PWD="$(cygpath -w "$PWD")"
-          CLANG_WIN=""
-          for c in "C:/Program Files/LLVM/bin/clang.exe" "C:/msys64/ucrt64/bin/clang.exe" "C:/msys64/mingw64/bin/clang.exe"; do
-            if [ -f "$c" ]; then
-              CLANG_WIN="$(cygpath -d "$c")"
-              break
-            fi
-          done
-          if [ -z "$CLANG_WIN" ] && command -v clang >/dev/null 2>&1; then
-            CLANG_WIN="$(cygpath -d "$(command -v clang)")"
+          mkdir -p bin
+          python3 -c '
+          import os, re
+          seen = set()
+          def flatten(path):
+              ap = os.path.abspath(path)
+              if ap in seen: return ""
+              seen.add(ap)
+              out = []
+              for ln in open(ap, encoding="utf-8"):
+                  m = re.match(r"^\s*import\s+([A-Za-z0-9_.]+)\s*$", ln)
+                  if m:
+                      mod = m.group(1).replace(".", "/")
+                      found = None
+                      for ext in [".cl", ".zk"]:
+                          for base in [".", "_cluster/std"]:
+                              cand = os.path.join(base, mod + ext) if base == "." else os.path.join(base, mod.removeprefix("std/") + ext)
+                              if os.path.isfile(cand):
+                                  found = cand; break
+                          if found: break
+                      if found: out.append(flatten(found))
+                  else:
+                      out.append(ln)
+              return "".join(out)
+          open("bin/flat.zk", "w", encoding="utf-8").write(flatten("src/main.cl"))
+          '
+          ./_cluster/bin/cl2.exe emit-llvm bin/flat.zk -o bin/flat.ll
+          python3 -c '
+          s = open("bin/flat.ll", encoding="utf-8").read()
+          s = s.replace("e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128", "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128")
+          s = s.replace("x86_64-unknown-linux-gnu", "x86_64-w64-windows-gnu")
+          open("bin/flat.ll", "w", encoding="utf-8").write(s)
+          '
+          CLANG_EXE="C:/Program Files/LLVM/bin/clang.exe"
+          if [ ! -f "$CLANG_EXE" ]; then
+            CLANG_EXE="$(command -v clang)"
           fi
-          echo "Using WIN_PWD=$WIN_PWD CLANG_WIN=$CLANG_WIN"
-          export CLUSTER_HOME="$WIN_PWD\\_cluster"
-          export CLUSTER_STD="$WIN_PWD\\_cluster\\std"
-          export CLUSTER_COMPILER="$WIN_PWD\\_cluster\\bin\\cl2.exe"
-          export CLUSTER_CLANG="$CLANG_WIN"
-          export PATH="$PWD/_cluster/bin:$(dirname "$(cygpath -u "$CLANG_WIN")"):$PATH"
-          ./_cluster/bin/cl.exe build src\\main.cl -o bin\\cluster-crypt.exe --llvm -O2 --static-rt --no-cache
-          ls -la bin/ /d/tmp/
+          "$CLANG_EXE" -O2 -c --target=x86_64-w64-windows-gnu bin/flat.ll -o bin/flat.obj
+          MINGW_GCC="C:/msys64/mingw64/bin/gcc.exe"
+          if [ ! -f "$MINGW_GCC" ]; then
+            MINGW_GCC="C:/msys64/ucrt64/bin/gcc.exe"
+          fi
+          "$MINGW_GCC" bin/flat.obj lib/runtime/libcluster_rt.a -o bin/cluster-crypt.exe -lws2_32 -lpthread
+          rm -f bin/flat.zk bin/flat.ll bin/flat.obj
           ./bin/cluster-crypt.exe --version
           ./bin/cluster-crypt.exe self-test
           ./bin/cluster-crypt.exe rand --bytes 16 --hex
