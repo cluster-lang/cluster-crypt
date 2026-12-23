@@ -48,4 +48,39 @@ ENC=$("$BIN" encode "Cluster" --b64)
 test "$("$BIN" decode "$ENC" --b64)" = "Cluster"
 "$BIN" rand --bytes 16 --hex | grep -Eq '^[0-9a-f]{32}$'
 
+echo "6) Test X25519 seal/open, 0600 perms, --pass-file, CLUSTER_CRYPT_PASS, v1 compat, uuid, recursive hash"
+"$BIN" x25519-keygen -o "$TMP/alice" >/dev/null
+"$BIN" x25519-keygen -o "$TMP/bob" >/dev/null
+PERM=$(stat -c '%a' "$TMP/alice.xkey")
+test "$PERM" = "600"
+"$BIN" seal "$TMP/msg.txt" -k "$TMP/alice.xpub" -o "$TMP/msg.sealed" >/dev/null
+"$BIN" open "$TMP/msg.sealed" -k "$TMP/alice.xkey" -o "$TMP/msg.opened" >/dev/null
+cmp -s "$TMP/msg.txt" "$TMP/msg.opened"
+if "$BIN" open "$TMP/msg.sealed" -k "$TMP/bob.xkey" -o "$TMP/msg.bad" >/dev/null 2>&1; then
+  echo "FAIL: wrong X25519 key should fail"
+  exit 1
+fi
+
+printf "SecretFromFile99\n" > "$TMP/pass.txt"
+"$BIN" encrypt "$TMP/msg.txt" --pass-file "$TMP/pass.txt" --rounds 10000 -o "$TMP/msg.v2.ccrypt" >/dev/null
+head -n 1 "$TMP/msg.v2.ccrypt" | grep -q '^#CLUSTER_CRYPT v2 chacha20-poly1305 10000 '
+"$BIN" decrypt "$TMP/msg.v2.ccrypt" --pass-file "$TMP/pass.txt" -o "$TMP/msg.v2.dec" >/dev/null
+cmp -s "$TMP/msg.txt" "$TMP/msg.v2.dec"
+
+CLUSTER_CRYPT_PASS="EnvSecret2026" "$BIN" encrypt "$TMP/msg.txt" -o "$TMP/msg.env.ccrypt" >/dev/null
+CLUSTER_CRYPT_PASS="EnvSecret2026" "$BIN" decrypt "$TMP/msg.env.ccrypt" -o "$TMP/msg.env.dec" >/dev/null
+cmp -s "$TMP/msg.txt" "$TMP/msg.env.dec"
+
+if [ -f "examples/sample_message.txt.ccrypt" ]; then
+  "$BIN" decrypt "examples/sample_message.txt.ccrypt" -p "DemoAuditPass2026" -o "$TMP/v1.dec" >/dev/null
+  cmp -s "examples/sample_message.txt" "$TMP/v1.dec"
+fi
+
+"$BIN" uuid | grep -Eq '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+
+mkdir -p "$TMP/dir/sub"
+printf "a" > "$TMP/dir/a.txt"
+printf "b" > "$TMP/dir/sub/b.txt"
+"$BIN" hash -r "$TMP/dir" --algo sha256 | grep -q "sub/b.txt"
+
 echo "ALL CLUSTER-CRYPT TESTS PASSED!"

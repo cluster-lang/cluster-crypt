@@ -7,10 +7,11 @@ A fast, zero-dependency pure-Cluster cryptography CLI for hashing, authenticated
 ---
 
 ## Features
-- **Hashing & Checksums (`hash`, `check`):** `SHA-256`, `SHA3-256`, `BLAKE3`, `SHA-1` with `--json` output and `sha256sum`-compatible `check`.
-- **Authenticated Encryption (`encrypt`, `decrypt`):** `ChaCha20-Poly1305` (default) and `AES-128-GCM` with `/dev/urandom` salt + nonce and 256-round SHA-256 + HKDF-SHA256 key derivation.
-- **HMAC & Digital Signatures (`hmac`, `keygen`, `sign`, `verify`):** `HMAC-SHA256` and `Ed25519` keypair generation, file signing, and signature verification.
-- **Encoding & Random (`encode`, `decode`, `rand`):** `Hex` and `Base64` codecs + `/dev/urandom` token generation.
+- **Hashing & Checksums (`hash`, `check`):** `SHA-256`, `SHA3-256`, `BLAKE3`, `SHA-1` with `-r/--recursive` directory hashing, `--json` output, and `sha256sum`-compatible `check`.
+- **Authenticated Encryption (`encrypt`, `decrypt`):** `ChaCha20-Poly1305` (default) and `AES-128-GCM` with fail-closed `/dev/urandom` salt + nonce, `10,000`-round SHA-256 + HKDF-SHA256 KDF (`--rounds N`), `#CLUSTER_CRYPT v2` format (backward-compatible with `v1`), and `--pass-file` / `CLUSTER_CRYPT_PASS` secret input.
+- **Asymmetric Public-Key Encryption (`x25519-keygen`, `seal`, `open`):** Ephemeral X25519 key agreement + `ChaCha20-Poly1305` authenticated file sealing (`#CLUSTER_CRYPT_PK v1`), with `0600` private key permissions.
+- **HMAC & Digital Signatures (`hmac`, `keygen`, `sign`, `verify`):** `HMAC-SHA256` and `Ed25519` keypair generation (`0600` `.key`), file signing, and signature verification.
+- **Encoding, Random & UUID (`encode`, `decode`, `rand`, `uuid`):** `Hex` and `Base64` codecs, `/dev/urandom` token generation, and RFC 4122 UUID v4 generation.
 
 ---
 

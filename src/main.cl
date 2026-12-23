@@ -6,20 +6,51 @@ import std.crypto
 import src.crypt_util
 
 fn print_usage():
-    put "cluster-crypt 1.0.0 - Zero-Dependency Pure-Cluster Cryptography CLI"
+    put "cluster-crypt 1.1.0 - Zero-Dependency Pure-Cluster Cryptography CLI"
     put ""
     put "USAGE:"
-    put "  cluster-crypt hash <file...> [--algo sha256|sha3|blake3|sha1] [--json]"
+    put "  cluster-crypt hash <file|dir...> [-r] [--algo sha256|sha3|blake3|sha1] [--json]"
     put "  cluster-crypt check <checksums_file> [--algo sha256|sha3|blake3]"
-    put "  cluster-crypt encrypt <in> -o <out.ccrypt> -p <password> [--cipher chacha20|aes]"
-    put "  cluster-crypt decrypt <in.ccrypt> -o <out> -p <password>"
-    put "  cluster-crypt hmac <file> -p <secret>"
-    put "  cluster-crypt keygen -o <key_prefix>          (writes <prefix>.key & <prefix>.pub)"
+    put "  cluster-crypt encrypt <in> -o <out.ccrypt> [-p <pass> | --pass-file <f>] [--cipher chacha20|aes] [--rounds N]"
+    put "  cluster-crypt decrypt <in.ccrypt> -o <out> [-p <pass> | --pass-file <f>]"
+    put "  cluster-crypt x25519-keygen -o <prefix>       (writes <prefix>.xkey [0600] & <prefix>.xpub)"
+    put "  cluster-crypt seal <file> -k <recip.xpub> -o <file.xenc>  (asymmetric X25519+ChaCha20-Poly1305)"
+    put "  cluster-crypt open <file.xenc> -k <priv.xkey> -o <out>"
+    put "  cluster-crypt hmac <file> [-p <secret> | --pass-file <f>]"
+    put "  cluster-crypt keygen -o <key_prefix>          (writes <prefix>.key [0600] & <prefix>.pub)"
     put "  cluster-crypt sign <file> -k <prefix.key> -o <file.sig>"
     put "  cluster-crypt verify <file> <file.sig> -k <prefix.pub>"
     put "  cluster-crypt encode <text> [--hex|--b64]"
     put "  cluster-crypt decode <text> [--hex|--b64]"
     put "  cluster-crypt rand [--bytes N] [--hex|--b64]"
+    put "  cluster-crypt uuid                            (generate cryptographic UUID v4)"
+
+fn cc_hash_path(p: string, algo: string, json_out: int, recursive: int) -> int:
+    if recursive == 1 and fs_is_dir(p) == 1:
+        entries := fs_list_dir(p)
+        mut ei := 0
+        while ei < len(entries):
+            name := entries[ei]
+            if name != "." and name != "..":
+                mut full := p + "/" + name
+                if len(p) > 0 and byte_at(p, len(p) - 1) == 47:
+                    full = p + name
+                rc := cc_hash_path(full, algo, json_out, recursive)
+                if rc != 0:
+                    return rc
+            ei = ei + 1
+        return 0
+    mut ok := 0
+    data := cc_read_bytes(p, ok)
+    if ok == 0:
+        put "Error: cannot read " + p
+        return 1
+    digest := cc_hash_bytes(data, algo)
+    if json_out == 1:
+        put "{\"file\":\"" + p + "\",\"algo\":\"" + algo + "\",\"digest\":\"" + digest + "\"}"
+    else:
+        put digest + "  " + p
+    return 0
 
 fn main() -> int:
     if sys_argc() == 0 or sys_arg_has("-h") == 1 or sys_arg_has("--help") == 1:
@@ -33,11 +64,14 @@ fn main() -> int:
     mut algo := "sha256"
     mut cipher := "chacha20"
     mut pass := ""
+    mut pass_file := ""
+    mut rounds := 10000
     mut out_path := ""
     mut key_path := ""
     mut fmt := "hex"
     mut nbytes := 32
     mut json_out := 0
+    mut recursive := 0
     pos_args := vector[string]()
 
     argc := sys_argc()
@@ -59,6 +93,16 @@ fn main() -> int:
                 put "Error: missing value for " + a
                 return 2
             i = i + 1; pass = sys_arg(i)
+        elif a == "--pass-file":
+            if i + 1 >= argc:
+                put "Error: missing value for --pass-file"
+                return 2
+            i = i + 1; pass_file = sys_arg(i)
+        elif a == "--rounds":
+            if i + 1 >= argc:
+                put "Error: missing value for --rounds"
+                return 2
+            i = i + 1; rounds = int(sys_arg(i))
         elif a == "-o" or a == "--output":
             if i + 1 >= argc:
                 put "Error: missing value for " + a
@@ -74,6 +118,8 @@ fn main() -> int:
                 put "Error: missing value for " + a
                 return 2
             i = i + 1; nbytes = int(sys_arg(i))
+        elif a == "-r" or a == "--recursive":
+            recursive = 1
         elif a == "--b64" or a == "--base64":
             fmt = "b64"
         elif a == "--hex":
@@ -84,6 +130,16 @@ fn main() -> int:
             list_push(pos_args, a)
         i = i + 1
 
+    if pass == "" and pass_file != "":
+        if file_exists(pass_file) == 0:
+            put "Error: password file not found: " + pass_file
+            return 1
+        pass = str_trim(file_read(pass_file))
+    if pass == "":
+        ep := getenv(str_cstr("CLUSTER_CRYPT_PASS"))
+        if ep != null:
+            pass = cstr_to_str(ep)
+
     if cmd == "hash":
         if list_size(pos_args) == 0:
             put "Error: missing input file(s)"
@@ -91,16 +147,9 @@ fn main() -> int:
         mut f := 0
         while f < list_size(pos_args):
             p := pos_args[(f)]
-            mut ok := 0
-            data := cc_read_bytes(p, ok)
-            if ok == 0:
-                put "Error: cannot read " + p
-                return 1
-            digest := cc_hash_bytes(data, algo)
-            if json_out == 1:
-                put "{\"file\":\"" + p + "\",\"algo\":\"" + algo + "\",\"digest\":\"" + digest + "\"}"
-            else:
-                put digest + "  " + p
+            rc := cc_hash_path(p, algo, json_out, recursive)
+            if rc != 0:
+                return rc
             f = f + 1
         return 0
 
@@ -144,7 +193,7 @@ fn main() -> int:
 
     if cmd == "encrypt":
         if list_size(pos_args) == 0 or pass == "":
-            put "Error: encrypt requires <file> and -p <password>"
+            put "Error: encrypt requires <file> and password (-p, --pass-file, or CLUSTER_CRYPT_PASS)"
             return 2
         in_p := pos_args[(0)]
         dst := if out_path != "": out_path else: in_p + ".ccrypt"
@@ -153,7 +202,10 @@ fn main() -> int:
         if ok == 0:
             put "Error: cannot read " + in_p
             return 1
-        enc := cc_encrypt_bytes(pt, pass, cipher)
+        enc := cc_encrypt_bytes_rounds(pt, pass, cipher, rounds)
+        if enc == "":
+            put "Error: OS CSPRNG unavailable"
+            return 1
         file_write(dst, enc)
         put "[OK] Encrypted " + in_p + " -> " + dst
         return 0
@@ -196,10 +248,77 @@ fn main() -> int:
     if cmd == "keygen":
         pref := if out_path != "": out_path else: "cluster_ed25519"
         seed := cc_random_bytes(32)
+        if list_size(seed) != 32:
+            put "Error: OS CSPRNG unavailable"
+            return 1
         pk := ed25519_pk_from_seed(seed)
         file_write(pref + ".key", bytes_to_hex(seed) + "\n")
+        chmod(str_cstr(pref + ".key"), 384) // 0600
         file_write(pref + ".pub", bytes_to_hex(pk) + "\n")
-        put "[OK] Generated Ed25519 keypair: " + pref + ".key & " + pref + ".pub"
+        put "[OK] Generated Ed25519 keypair: " + pref + ".key (0600) & " + pref + ".pub"
+        return 0
+
+    if cmd == "x25519-keygen":
+        pref := if out_path != "": out_path else: "cluster_x25519"
+        priv := cc_random_bytes(32)
+        if list_size(priv) != 32:
+            put "Error: OS CSPRNG unavailable"
+            return 1
+        pub := x25519_base(priv)
+        file_write(pref + ".xkey", bytes_to_hex(priv) + "\n")
+        chmod(str_cstr(pref + ".xkey"), 384) // 0600
+        file_write(pref + ".xpub", bytes_to_hex(pub) + "\n")
+        put "[OK] Generated X25519 keypair: " + pref + ".xkey (0600) & " + pref + ".xpub"
+        return 0
+
+    if cmd == "seal":
+        if list_size(pos_args) == 0 or key_path == "":
+            put "Error: seal requires <file> and -k <recip.xpub>"
+            return 2
+        in_p := pos_args[(0)]
+        dst := if out_path != "": out_path else: in_p + ".xenc"
+        mut ok := 0
+        pt := cc_read_bytes(in_p, ok)
+        if ok == 0:
+            put "Error: cannot read " + in_p
+            return 1
+        pub_hex := file_read(key_path)
+        mut s_ok := 0
+        sealed := cc_x25519_seal_bytes(pt, pub_hex, s_ok)
+        if s_ok == 0:
+            put "Error: failed to seal (invalid .xpub key or CSPRNG)"
+            return 1
+        file_write(dst, sealed)
+        put "[OK] Sealed " + in_p + " -> " + dst
+        return 0
+
+    if cmd == "open":
+        if list_size(pos_args) == 0 or key_path == "":
+            put "Error: open requires <file.xenc> and -k <priv.xkey>"
+            return 2
+        in_p := pos_args[(0)]
+        if file_exists(in_p) == 0 or file_exists(key_path) == 0:
+            put "Error: input or key file not found"
+            return 1
+        mut ok := 0
+        mut err := ""
+        pt := cc_x25519_open_text(file_read(in_p), file_read(key_path), ok, err)
+        if ok == 0:
+            put "Error: " + err
+            return 1
+        if out_path != "":
+            cc_write_bytes(out_path, pt)
+            put "[OK] Opened " + in_p + " -> " + out_path
+        else:
+            put bytes_to_str(pt)
+        return 0
+
+    if cmd == "uuid":
+        u := cc_uuid_v4()
+        if u == "":
+            put "Error: OS CSPRNG unavailable"
+            return 1
+        put u
         return 0
 
     if cmd == "sign":
