@@ -85,24 +85,25 @@ jobs:
         shell: bash
         run: |
           mkdir -p bin /c/tmp /d/tmp
-          WIN_PWD="$(pwd -W)"
+          WIN_PWD="$(cygpath -w "$PWD")"
           CLANG_WIN=""
           for c in "C:/Program Files/LLVM/bin/clang.exe" "C:/msys64/ucrt64/bin/clang.exe" "C:/msys64/mingw64/bin/clang.exe"; do
             if [ -f "$c" ]; then
-              CLANG_WIN="$(cygpath -d "$c" | tr '\\' '/')"
+              CLANG_WIN="$(cygpath -d "$c")"
               break
             fi
           done
           if [ -z "$CLANG_WIN" ] && command -v clang >/dev/null 2>&1; then
-            CLANG_WIN="$(cygpath -d "$(command -v clang)" | tr '\\' '/')"
+            CLANG_WIN="$(cygpath -d "$(command -v clang)")"
           fi
-          echo "Using CLANG_WIN=$CLANG_WIN"
-          export CLUSTER_HOME="$WIN_PWD/_cluster"
-          export CLUSTER_STD="$WIN_PWD/_cluster/std"
-          export CLUSTER_COMPILER="$WIN_PWD/_cluster/bin/cl2.exe"
+          echo "Using WIN_PWD=$WIN_PWD CLANG_WIN=$CLANG_WIN"
+          export CLUSTER_HOME="$WIN_PWD\\_cluster"
+          export CLUSTER_STD="$WIN_PWD\\_cluster\\std"
+          export CLUSTER_COMPILER="$WIN_PWD\\_cluster\\bin\\cl2.exe"
           export CLUSTER_CLANG="$CLANG_WIN"
-          export PATH="$PWD/_cluster/bin:$(dirname "$CLANG_WIN"):$PATH"
-          ./_cluster/bin/cl.exe build src/main.cl -o bin/cluster-crypt.exe --llvm -O2 --static-rt --no-cache
+          export PATH="$PWD/_cluster/bin:$(dirname "$(cygpath -u "$CLANG_WIN")"):$PATH"
+          ./_cluster/bin/cl.exe build src\\main.cl -o bin\\cluster-crypt.exe --llvm -O2 --static-rt --no-cache
+          ls -la bin/ /d/tmp/
           ./bin/cluster-crypt.exe --version
           ./bin/cluster-crypt.exe self-test
           ./bin/cluster-crypt.exe rand --bytes 16 --hex
