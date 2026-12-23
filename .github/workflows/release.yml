@@ -32,9 +32,23 @@ jobs:
       - name: Build & verify macOS arm64 binary
         run: |
           mkdir -p bin
+          cat > _cluster/bin/clang-macos << 'EOF'
+          #!/usr/bin/env bash
+          args=()
+          for a in "$@"; do
+            case "$a" in
+              -Wl,-z,relro,-z,now|-pie) ;;
+              -Wl,--gc-sections) args+=("-Wl,-dead_strip") ;;
+              *) args+=("$a") ;;
+            esac
+          done
+          exec /usr/bin/clang "${args[@]}"
+          EOF
+          chmod +x _cluster/bin/clang-macos
           export CLUSTER_HOME="$PWD/_cluster"
           export CLUSTER_STD="$PWD/_cluster/std"
           export CLUSTER_COMPILER="$PWD/_cluster/bin/cl2"
+          export CLUSTER_CLANG="$PWD/_cluster/bin/clang-macos"
           export PATH="$PWD/_cluster/bin:$PATH"
           ./_cluster/bin/cl build src/main.cl -o bin/cluster-crypt-macos-arm64 --llvm -O2 --static-rt
           chmod +x bin/cluster-crypt-macos-arm64
